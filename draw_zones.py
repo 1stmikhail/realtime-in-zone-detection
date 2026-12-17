@@ -1,11 +1,11 @@
 import argparse
 import json
 import os
-from typing import Any, Optional, Tuple
+from pathlib import Path
+from typing import Any, List, Optional, Tuple
 
 import cv2
 import numpy as np
-
 import supervision as sv
 
 KEY_ENTER = 13
@@ -17,12 +17,18 @@ KEY_SAVE = ord("s")
 THICKNESS = 2
 COLORS = sv.ColorPalette.DEFAULT
 WINDOW_NAME = "Draw Zones"
-POLYGONS = [[]]
+POLYGONS: List[List[Tuple[int, int]]] = [[]]
 
 current_mouse_position: Optional[Tuple[int, int]] = None
 
 
 def resolve_source(source_path: str) -> Optional[np.ndarray]:
+    if "://" in source_path:
+        cap = cv2.VideoCapture(source_path, cv2.CAP_FFMPEG)
+        ret, frame = cap.read()
+        cap.release()
+        return frame if ret else None
+
     if not os.path.exists(source_path):
         return None
 
@@ -31,8 +37,7 @@ def resolve_source(source_path: str) -> Optional[np.ndarray]:
         return image
 
     frame_generator = sv.get_video_frames_generator(source_path=source_path)
-    frame = next(frame_generator)
-    return frame
+    return next(frame_generator, None)
 
 
 def mouse_event(event: int, x: int, y: int, flags: int, param: Any) -> None:
@@ -44,7 +49,6 @@ def mouse_event(event: int, x: int, y: int, flags: int, param: Any) -> None:
 
 
 def redraw(image: np.ndarray, original_image: np.ndarray) -> None:
-    global POLYGONS, current_mouse_position
     image[:] = original_image.copy()
     for idx, polygon in enumerate(POLYGONS):
         color = (
@@ -82,14 +86,10 @@ def redraw(image: np.ndarray, original_image: np.ndarray) -> None:
 
 
 def close_and_finalize_polygon(image: np.ndarray, original_image: np.ndarray) -> None:
-    if len(POLYGONS[-1]) > 2:
-        cv2.line(
-            img=image,
-            pt1=POLYGONS[-1][-1],
-            pt2=POLYGONS[-1][0],
-            color=COLORS.by_idx(0).as_bgr(),
-            thickness=THICKNESS,
-        )
+    if len(POLYGONS[-1]) < 3:
+        print("A polygon requires at least 3 points before closing.")
+        return
+
     POLYGONS.append([])
     image[:] = original_image.copy()
     redraw_polygons(image)
@@ -117,18 +117,24 @@ def redraw_polygons(image: np.ndarray) -> None:
             )
 
 
-def save_polygons_to_json(polygons, target_path):
-    data_to_save = polygons if polygons[-1] else polygons[:-1]
-    with open(target_path, "w") as f:
-        json.dump(data_to_save, f)
+def save_polygons_to_json(
+    polygons: List[List[Tuple[int, int]]], target_path: str
+) -> None:
+    data_to_save = [poly for poly in polygons if len(poly) >= 3]
+    output = Path(target_path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with open(output, "w", encoding="utf-8") as f:
+        json.dump(data_to_save, f, indent=2)
 
 
 def main(source_path: str, zone_configuration_path: str) -> None:
     global current_mouse_position
     original_image = resolve_source(source_path=source_path)
     if original_image is None:
-        print("Failed to load source image.")
+        print(f"Failed to load source: {source_path}")
         return
+
+    print("Controls: Left-click = add vertex | Enter = close polygon | Esc = cancel current | s = save & quit | q = quit")
 
     image = original_image.copy()
     cv2.imshow(WINDOW_NAME, image)
@@ -136,7 +142,7 @@ def main(source_path: str, zone_configuration_path: str) -> None:
 
     while True:
         key = cv2.waitKey(1) & 0xFF
-        if key == KEY_ENTER or key == KEY_NEWLINE:
+        if key in (KEY_ENTER, KEY_NEWLINE):
             close_and_finalize_polygon(image, original_image)
         elif key == KEY_ESCAPE:
             POLYGONS[-1] = []
@@ -145,29 +151,28 @@ def main(source_path: str, zone_configuration_path: str) -> None:
             save_polygons_to_json(POLYGONS, zone_configuration_path)
             print(f"Polygons saved to {zone_configuration_path}")
             break
-        redraw(image, original_image)
-        if key == KEY_QUIT:
+        elif key == KEY_QUIT:
             break
+        redraw(image, original_image)
 
     cv2.destroyAllWindows()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="Interactively draw polygons on images or video frames and save "
-        "the annotations."
+        description="Interactively draw polygon zones on an image, video frame, or RTSP stream and save them as JSON."
     )
     parser.add_argument(
         "--source_path",
         type=str,
         required=True,
-        help="Path to the source image or video file for drawing polygons.",
+        help="Path to the source image, video file, or RTSP stream URL.",
     )
     parser.add_argument(
         "--zone_configuration_path",
         type=str,
         required=True,
-        help="Path where the polygon annotations will be saved as a JSON file.",
+        help="Output path where polygon coordinates will be saved as JSON.",
     )
     arguments = parser.parse_args()
     main(

@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+env/
+
+# Model weights
+*.pt
+*.onnx
+*.engine
+
+# Generated outputs & temporary files
+results/
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.xlsx
+~$*
+*_zones.json
+*_heatmap.png
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
